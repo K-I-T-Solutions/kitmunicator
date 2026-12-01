@@ -89,13 +89,16 @@ services:
     container_name: kitmunicator_asterisk
     restart: unless-stopped
     environment:
-      # Externe IP für ICE-Kandidat — ASTERISK_LOCAL_IP wird automatisch ermittelt
+      # Adresse, unter der Browser Asterisk erreichen (ICE-Kandidat)
       ASTERISK_PUBLIC_IP: ${ASTERISK_PUBLIC_IP}
       # Realtime: Nutzer/Mailboxen aus der kitmunicator-DB
       ASTERISK_DB_HOST: central_postgres
       ASTERISK_DB_NAME: kitmunicator
       ASTERISK_DB_USER: ${ASTERISK_DB_USER}
       ASTERISK_DB_PASSWORD: ${ASTERISK_DB_PASSWORD}
+      # ARI-Zugang (ari.conf wird beim Start erzeugt)
+      ASTERISK_ARI_USER: ${ASTERISK_ARI_USER}
+      ASTERISK_ARI_SECRET: ${ASTERISK_ARI_SECRET}
       # Header X-Internal-Secret für CURL() ans Backend (sub_backend im Dialplan)
       ASTERISK_INTERNAL_SECRET: ${ASTERISK_INTERNAL_SECRET}
     # network_mode host wäre ideal für RTP/NAT, aber bricht
@@ -108,7 +111,7 @@ services:
       # WebSocket für SIP.js (WSS via Caddy terminiert)
       - "8089:8089"
       # RTP-Mediaports
-      - "10000-10099:10000-10099/udp"
+      - "10000-10199:10000-10199/udp"
     volumes:
       - ./infra/asterisk:/etc/asterisk-tpl:ro
       - asterisk_config_dev:/var/lib/asterisk

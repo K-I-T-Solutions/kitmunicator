@@ -1,0 +1,9 @@
+; ARI-Zugang fürs Backend – aus ASTERISK_ARI_USER / ASTERISK_ARI_SECRET erzeugt.
+; ARI darf nie über den Reverse Proxy erreichbar sein (nur /ws weiterleiten).
+[general]
+enabled = yes
+
+[${ASTERISK_ARI_USER}]
+type = user
+password = ${ASTERISK_ARI_SECRET}
+password_format = plain

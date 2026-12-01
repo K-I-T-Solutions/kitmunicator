@@ -2,11 +2,15 @@
 
 COMPOSE_DEV  := docker compose -f docker-compose.dev.yml
 COMPOSE_PROD := docker compose -f docker-compose.yml
+# Zum Bauen auf dem Dev-Rechner: Prod-Werte getrennt von der Dev-.env
+PROD_BUILD   := ENV_FILE=.env.prod $(COMPOSE_PROD) --env-file .env.prod
+PROD_IMAGES  := kitmunicator-backend kitmunicator-ui kitmunicator-asterisk
+TAG          ?= latest
 ASTERISK     := docker exec kitmunicator_asterisk asterisk -rx
 
 .PHONY: help \
 	dev-up dev-start dev-stop dev-down dev-restart dev-ui-rebuild backend-recreate \
-	prod-up prod-down prod-restart \
+	prod-build prod-ship prod-up prod-down prod-restart \
 	db-migrate db-reset db-shell \
 	backend-shell asterisk-shell asterisk-reload asterisk-status \
 	logs logs-backend logs-asterisk logs-ui typecheck ps
@@ -39,8 +43,15 @@ backend-recreate: ## Backend neu erstellen (nötig nach .env-Änderungen)
 
 # ── PROD ──────────────────────────────────────────────────────────────────────
 
-prod-up: ## Prod-Stack bauen und starten
-	$(COMPOSE_PROD) up -d --build
+prod-build: ## Prod-Images lokal bauen (Werte aus .env.prod)
+	TAG=$(TAG) $(PROD_BUILD) build
+
+prod-ship: ## Prod-Images per SSH übertragen: make prod-ship HOST=file-01
+	@test -n "$(HOST)" || { echo "HOST fehlt"; exit 1; }
+	docker save $(addsuffix :$(TAG),$(PROD_IMAGES)) | gzip | ssh $(HOST) 'gunzip | docker load'
+
+prod-up: ## Prod-Stack starten (auf dem Server, ohne Bauen)
+	$(COMPOSE_PROD) up -d --no-build
 
 prod-down: ## Prod-Stack herunterfahren
 	$(COMPOSE_PROD) down
@@ -70,10 +81,9 @@ asterisk-shell: ## Asterisk-CLI
 
 # ── Asterisk ──────────────────────────────────────────────────────────────────
 
-# Die Konfiguration wird nur beim Container-Start aus infra/asterisk kopiert;
-# .tmpl-Dateien (rtp, res_pgsql) bleiben unberührt.
-asterisk-reload: ## infra/asterisk/*.conf übernehmen und neu laden (ohne Neustart)
-	docker exec -u root kitmunicator_asterisk sh -c 'cp /etc/asterisk-tpl/*.conf /etc/asterisk/ && chown asterisk:asterisk /etc/asterisk/*.conf'
+# Die Konfiguration wird beim Container-Start aus infra/asterisk erzeugt.
+asterisk-reload: ## infra/asterisk neu einlesen und laden (ohne Neustart)
+	docker exec -u root kitmunicator_asterisk /usr/local/bin/render-config.sh
 	$(ASTERISK) 'core reload'
 
 asterisk-status: ## Registrierte Nebenstellen und laufende Anrufe
