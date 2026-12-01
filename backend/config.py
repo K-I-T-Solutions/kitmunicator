@@ -46,6 +46,14 @@ class Settings(BaseSettings):
     # Fernet-Schlüssel für reversible SIP-Passwortverschlüsselung
     SIP_ENCRYPTION_KEY: str
 
+    # STUN/TURN (coturn mit "use-auth-secret"). TURN_HOST leer = keine ICE-Server,
+    # TURN_SECRET leer = nur STUN. TURN_HOST muss vom Browser aus erreichbar sein.
+    TURN_HOST: str = ""
+    TURN_PORT: int = 3478
+    TURN_SECRET: str = ""
+    # Lang genug, dass die Daten während eines Gesprächs nicht ablaufen
+    TURN_TTL_SECONDS: int = 12 * 3600
+
     # App
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]
     DEBUG: bool = False

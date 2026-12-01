@@ -109,9 +109,6 @@ Alle Variablen in `.env` (Vorlage: `.env.example`):
 | `VITE_API_WS_URL` | Backend-URL für WebSocket (`wss://...`) |
 | `VITE_SIP_DOMAIN` | SIP-Domain (z.B. `kitmunicator.intern.phudevelopement.xyz`) |
 | `VITE_SIP_WS_SERVER` | Asterisk WSS-URL (`wss://sip.kitmunicator.*`) |
-| `VITE_TURN_HOST` | coturn-Hostname |
-| `VITE_TURN_USER` | TURN-Benutzername |
-| `VITE_TURN_CREDENTIAL` | TURN-Passwort |
 
 ### Asterisk
 
@@ -124,8 +121,12 @@ Alle Variablen in `.env` (Vorlage: `.env.example`):
 
 | Variable | Beschreibung |
 |---|---|
-| `TURN_EXTERNAL_IP` | Öffentliche IP des TURN-Servers |
-| `TURN_SECRET` | Shared Secret (`openssl rand -hex 32`) |
+| `TURN_HOST` / `TURN_PORT` | coturn aus Sicht des Browsers (Dev: leer = `ASTERISK_PUBLIC_IP`) |
+| `TURN_SECRET` | Shared Secret von coturn (`use-auth-secret`) und Backend, leer = nur STUN |
+| `TURN_EXTERNAL_IP` | Nur Dev-coturn (Host-Netz): LAN-IP zum Lauschen und Weiterleiten |
+
+Das Backend erzeugt daraus zeitlich begrenzte Zugangsdaten (`GET /telephony/ice-servers`); im Frontend steht nichts davon.
+Zum Testen des Relays im Browser: `localStorage.setItem('kitmunicator.forceRelay', '1')` und neu laden.
 
 ---
 
@@ -194,8 +195,8 @@ Diese können im Frontend direkt aus `auth.userProfile` gelesen werden.
 
 ## Prod-Deployment (Hetzner)
 
-Der Prod-Stack nutzt den vorhandenen Traefik (externes Netz `traefik_net`, Resolver `CERT_RESOLVER`) und einen vorhandenen coturn.
-Die TURN-Anbindung im Frontend fehlt noch – bisher wird nur STUN verwendet.
+Der Prod-Stack nutzt den vorhandenen Traefik (externes Netz `traefik_net`, Resolver `CERT_RESOLVER`) und einen vorhandenen coturn
+(`TURN_HOST`, `TURN_SECRET` = dessen `static-auth-secret`).
 
 ```bash
 # Auf dem Dev-Rechner: Prod-Werte in .env.prod (Vorlage .env.example)

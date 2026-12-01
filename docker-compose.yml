@@ -160,7 +160,6 @@ services:
         VITE_API_WS_URL: ${VITE_API_WS_URL:-}
         VITE_SIP_DOMAIN: ${VITE_SIP_DOMAIN:-}
         VITE_SIP_WS_SERVER: ${VITE_SIP_WS_SERVER:-}
-        VITE_TURN_HOST: ${VITE_TURN_HOST:-}
     container_name: kitmunicator_ui
     restart: unless-stopped
     mem_limit: 64m
