@@ -29,7 +29,7 @@ Internes SIP/WebRTC-Kommunikationssystem für K.I.T. Solutions.
 
 - `/etc/asterisk` erzeugt `infra/asterisk/render-config.sh`: statische `*.conf`, dazu `pjsip.conf`, `rtp.conf`, `res_pgsql.conf`, `ari.conf` aus `*.tmpl` und Umgebungsvariablen
 - Auf Port 8088 liegen SIP-WebSocket **und** ARI: nach außen nur `/ws` weiterleiten
-- RTP: UDP 10000–10199. ICE-Adresse über `[ice_host_candidates]` und `ASTERISK_PUBLIC_IP`
+- RTP: UDP 10000–10059 (Docker startet je Port zwei Hilfsprozesse, deshalb klein halten). ICE-Adresse über `[ice_host_candidates]` und `ASTERISK_PUBLIC_IP`
 - **Verbose höchstens 2** (`asterisk.conf`, kein `-v` im CMD): ab 3 landen Dialplan-Zeilen samt `ASTERISK_INTERNAL_SECRET` im Log. Debuggen mit `make asterisk-shell`, Ausgabe nicht ungeprüft weitergeben
 - Dialplan → Backend (`/telephony/internal/*`, Push-Webhook) nur mit Header `X-Internal-Secret`; ohne `ASTERISK_INTERNAL_SECRET` lehnt das Backend ab
 - Ausgehende Anrufe sind gesperrt, es gibt keinen Trunk (#3, geplant easybell). Vor dem Freischalten braucht es eine Freigabeliste für Ziele
