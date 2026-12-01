@@ -13,4 +13,5 @@ COPY render-config.sh /usr/local/bin/render-config.sh
 RUN chmod +x /docker-entrypoint-rtp.sh /usr/local/bin/render-config.sh
 
 ENTRYPOINT ["/docker-entrypoint-rtp.sh"]
-CMD ["/usr/sbin/asterisk", "-vvvdddf", "-T", "-W", "-U", "asterisk", "-p"]
+# Kein -v: die Stufe steht in asterisk.conf (siehe dort, Secrets im Log)
+CMD ["/usr/sbin/asterisk", "-f", "-T", "-W", "-U", "asterisk", "-p"]
