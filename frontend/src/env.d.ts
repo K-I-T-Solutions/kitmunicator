@@ -8,7 +8,6 @@ interface ImportMetaEnv {
   readonly VITE_API_WS_URL: string
   readonly VITE_SIP_DOMAIN: string
   readonly VITE_SIP_WS_SERVER: string
-  readonly VITE_TURN_HOST: string
 }
 
 interface ImportMeta {

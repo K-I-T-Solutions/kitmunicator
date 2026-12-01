@@ -3,7 +3,7 @@ import uuid as uuid_module
 from typing import Any
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, Query
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -21,6 +21,8 @@ from telephony.service import (
 from telephony.voicemail_store import sync_mailbox, resolve_audio
 from telephony.internal_auth import require_internal_secret
 from telephony.routing import callee_info, group_dial_info, inbound_target
+from telephony.turn import ice_servers
+from config import Settings, get_settings
 from telephony.greetings import (
     GreetingError, MAX_BYTES as GREETING_MAX_BYTES,
     delete_greeting, greeting_path, read_greeting, save_greeting,
@@ -175,6 +177,37 @@ async def delete_account(
 
     # Verschwindet damit auch aus den Realtime-Views
     await db.delete(account)
+
+
+# ── STUN/TURN ─────────────────────────────────────────────────────────────────
+
+class IceServer(BaseModel):
+    urls: list[str]
+    username: str | None = None
+    credential: str | None = None
+
+
+class IceConfigOut(BaseModel):
+    ice_servers: list[IceServer]
+    ttl_seconds: int
+
+
+@router.get("/ice-servers", response_model=IceConfigOut, response_model_exclude_none=True)
+async def get_ice_servers(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict[str, Any] = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> IceConfigOut:
+    """Nur für aktive Nebenstellen – sonst könnte jeder Realm-Nutzer den Relay verwenden."""
+    account = await _my_account(db, current_user["sub"])
+    if not account.is_active:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Nebenstelle ist gesperrt")
+    response.headers["Cache-Control"] = "no-store"
+    return IceConfigOut(
+        ice_servers=ice_servers(settings, account.username),
+        ttl_seconds=settings.TURN_TTL_SECONDS,
+    )
 
 
 # ── CDR ───────────────────────────────────────────────────────────────────────

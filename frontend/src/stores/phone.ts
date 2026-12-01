@@ -10,6 +10,7 @@ import {
   type UserAgentOptions,
 } from 'sip.js'
 import { useAuthStore } from './auth'
+import { loadIceServers, iceTransportPolicy } from '@/lib/iceServers'
 
 export type CallState = 'idle' | 'registering' | 'registered' | 'calling' | 'incoming' | 'connected' | 'error'
 
@@ -37,6 +38,14 @@ export const usePhoneStore = defineStore('phone', () => {
   let _sourceNode: MediaStreamAudioSourceNode | null = null
   const _keepAliveAudio = new Audio()
   _keepAliveAudio.muted = true
+
+  // SIP.js liest dieses Objekt bei jeder neuen Session – iceServers deshalb
+  // hier austauschen statt den UserAgent neu aufzubauen
+  const _peerConnectionConfiguration: RTCConfiguration = { iceServers: [] }
+
+  async function _refreshIceServers(): Promise<void> {
+    _peerConnectionConfiguration.iceServers = await loadIceServers(useAuthStore().getAuthHeader())
+  }
 
   const isRegistered = computed(() => callState.value === 'registered')
   const isBusy = computed(() => ['calling', 'incoming', 'connected'].includes(callState.value))
@@ -129,8 +138,10 @@ export const usePhoneStore = defineStore('phone', () => {
     }
   }
 
+  let _settingUp = false
+
   async function setup(sipUri: string, password: string, wsServer: string): Promise<void> {
-    if (userAgent.value) return
+    if (userAgent.value || _settingUp) return
 
     const auth = useAuthStore()
 
@@ -141,12 +152,9 @@ export const usePhoneStore = defineStore('phone', () => {
       authorizationPassword: password,
       displayName: auth.displayName,
       sessionDescriptionHandlerFactoryOptions: {
-        iceGatheringTimeout: 500,
-        peerConnectionConfiguration: {
-          iceServers: [
-            { urls: `stun:${import.meta.env.VITE_TURN_HOST}:3478` },
-          ],
-        },
+        // Endet früher, sobald alle Kandidaten da sind. 500 ms waren für TURN zu knapp.
+        iceGatheringTimeout: 2000,
+        peerConnectionConfiguration: _peerConnectionConfiguration,
       },
       delegate: {
         onInvite(invitation: Invitation) {
@@ -155,9 +163,16 @@ export const usePhoneStore = defineStore('phone', () => {
           remoteName.value = invitation.remoteIdentity.displayName || null
           callState.value = 'incoming'
           invitation.stateChange.addListener((state) => _onSessionStateChange(state, invitation))
+          // Schon beim Klingeln laden, damit das Annehmen nicht wartet
+          void _refreshIceServers()
         },
       },
     }
+
+    _settingUp = true
+    await _refreshIceServers()  // wirft nicht
+    _settingUp = false
+    _peerConnectionConfiguration.iceTransportPolicy = iceTransportPolicy()
 
     const ua = new UserAgent(options)
     userAgent.value = ua
@@ -203,6 +218,9 @@ export const usePhoneStore = defineStore('phone', () => {
 
     inviter.stateChange.addListener((state) => _onSessionStateChange(state, inviter))
     try {
+      await _refreshIceServers()
+      // Während des Ladens aufgelegt?
+      if (activeSession.value !== inviter || inviter.state !== SessionState.Initial) return
       await inviter.invite({
         sessionDescriptionHandlerModifiers: [_stripLinkLocal],
       })
@@ -239,8 +257,12 @@ export const usePhoneStore = defineStore('phone', () => {
     if (!(activeSession.value instanceof Invitation)) return
     // AudioContext im User-Gesture-Kontext entsperren (Chrome Autoplay-Policy)
     _initAudioContext()
+    const invitation = activeSession.value
     try {
-      await activeSession.value.accept()
+      await _refreshIceServers()
+      // Anrufer hat inzwischen aufgelegt?
+      if (invitation.state !== SessionState.Initial) return
+      await invitation.accept()
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.error('[Phone] accept() fehlgeschlagen:', msg)

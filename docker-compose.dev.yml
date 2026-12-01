@@ -34,6 +34,8 @@ services:
     env_file: .env
     environment:
       DEBUG: "true"
+      # Adresse des coturn aus Sicht des Browsers
+      TURN_HOST: ${TURN_HOST:-${ASTERISK_PUBLIC_IP}}
       FIREBASE_SERVICE_ACCOUNT_FILE: /etc/firebase-adminsdk.json
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-kitmunicator}
     volumes:
@@ -128,21 +130,25 @@ services:
       start_period: 20s
 
   # ── coturn (STUN/TURN) ─────────────────────────────────────
+  # Host-Netz wie in Prod. Im Bridge-Netz lehnt coturn Gegenstellen unter der
+  # eigenen IP ab (403 Forbidden IP) – genau dort ist Asterisk erreichbar.
   kitmunicator_coturn:
     image: coturn/coturn:4.6-alpine
     container_name: kitmunicator_coturn
     restart: unless-stopped
-    ports:
-      - "3478:3478/udp"
-      - "3478:3478/tcp"
-      # TURN-Relay-Ports (kleines Fenster für Dev reicht)
-      - "49160-49200:49160-49200/udp"
+    network_mode: host
+    # Ersetzt die Standardargumente des Images
+    command:
+      - -c
+      - /etc/coturn/turnserver.conf
+      - --static-auth-secret=${TURN_SECRET:?}
+      # Nur auf dieser Adresse lauschen und weiterleiten (nicht auf VPN-/VM-Netzen)
+      - --listening-ip=${TURN_EXTERNAL_IP:?}
+      - --relay-ip=${TURN_EXTERNAL_IP:?}
     volumes:
       - ./infra/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
-    networks:
-      - core_network
     healthcheck:
-      test: ["CMD", "nc", "-z", "127.0.0.1", "3478"]
+      test: ["CMD", "nc", "-z", "${TURN_EXTERNAL_IP:?}", "3478"]
       interval: 60s
       timeout: 5s
       retries: 3
