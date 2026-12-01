@@ -25,7 +25,7 @@ cd kitmunicator
 
 # 2. Umgebungsvariablen anlegen
 cp .env.example .env
-# .env anpassen (Keycloak, Sipgate, TURN-Secret)
+# .env anpassen (Keycloak, Asterisk, TURN-Secret)
 
 # 3. Caddy-Einträge eintragen (einmalig)
 # Inhalt aus infra/nginx/nginx.conf ans Ende von /srv/infra/Caddyfile kopieren
@@ -117,9 +117,8 @@ Alle Variablen in `.env` (Vorlage: `.env.example`):
 
 | Variable | Beschreibung |
 |---|---|
-| `ASTERISK_PUBLIC_IP` | Öffentliche IP (für NAT/ICE) |
-| `SIPGATE_USERNAME` | Sipgate-Account-ID |
-| `SIPGATE_PASSWORD` | Sipgate-Passwort |
+| `ASTERISK_PUBLIC_IP` | IP, unter der Browser Asterisk erreichen (ICE) |
+| `ASTERISK_DB_USER` / `ASTERISK_DB_PASSWORD` | Lesende DB-Rolle für Realtime |
 
 ### coturn
 
@@ -195,31 +194,31 @@ Diese können im Frontend direkt aus `auth.userProfile` gelesen werden.
 
 ## Prod-Deployment (Hetzner)
 
+Der Prod-Stack nutzt den vorhandenen Traefik (externes Netz `traefik_net`, Resolver `CERT_RESOLVER`) und einen vorhandenen coturn.
+Die TURN-Anbindung im Frontend fehlt noch – bisher wird nur STUN verwendet.
+
 ```bash
-# Images bauen und in Registry pushen
-docker build --target prod -t ghcr.io/k-i-t-solutions/kitmunicator-backend:latest ./backend
-docker build --target prod \
-  --build-arg VITE_KEYCLOAK_URL=https://login.kit-it-koblenz.de \
-  --build-arg VITE_SIP_WS_SERVER=wss://sip.kitmunicator.kit-it-koblenz.de \
-  # ... weitere VITE_* Args
-  -t ghcr.io/k-i-t-solutions/kitmunicator-ui:latest ./frontend
+# Auf dem Dev-Rechner: Prod-Werte in .env.prod (Vorlage .env.example)
+make prod-build
+make prod-ship HOST=<server>
 
-docker push ghcr.io/k-i-t-solutions/kitmunicator-backend:latest
-docker push ghcr.io/k-i-t-solutions/kitmunicator-ui:latest
-
-# Auf dem Hetzner-Server
+# Auf dem Server: docker-compose.yml, Makefile, infra/asterisk/ und .env
 make prod-up
 ```
 
-**Hetzner-Firewall** — folgende Ports müssen freigegeben sein:
+Beim Start laufen die Migrationen und legen die lesende DB-Rolle für Asterisk an.
+`SIP_FROM_DOMAIN` muss schon beim ersten Start stimmen.
+
+**Firewall** – freizugeben:
 
 | Port | Protokoll | Dienst |
 |---|---|---|
-| 80, 443 | TCP | Traefik (HTTP/HTTPS) |
-| 5060 | UDP | SIP |
-| 3478 | UDP + TCP | STUN/TURN |
-| 10000–10200 | UDP | RTP Media |
-| 49160–49200 | UDP | TURN Relay |
+| 80, 443 | TCP | Traefik (Web, API, SIP über `wss://sip…/ws`) |
+| 10000–10199 | UDP | RTP (Asterisk) |
+| 3478, 49160–49200 | UDP | STUN/TURN (coturn) |
+
+Port 8088 trägt SIP-WebSocket **und** ARI und wird nie veröffentlicht; der Proxy leitet nur `/ws` weiter.
+SIP (5060) bleibt zu, solange es keinen Trunk gibt. Ausgehende Anrufe sind im Dialplan gesperrt.
 
 ---
 

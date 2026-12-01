@@ -1,0 +1,33 @@
+; ============================================================
+; KITmunicator – PJSIP Konfiguration (WebRTC)
+;
+; Architektur:
+;   Browser (SIP.js) → Reverse Proxy (WSS) → Asterisk HTTP :8088/ws
+;   TLS terminiert der Proxy – Asterisk braucht kein Zertifikat
+;
+; Interne User (10xx) kommen per Realtime aus der Datenbank
+; (Views ps_endpoints/ps_auths/ps_aors, siehe sorcery.conf). Endpoint-Optionen
+; stehen in der View, Verwaltung über die Web-App.
+; ============================================================
+
+; ── Transport ─────────────────────────────────────────────────────────────────
+
+; WebSocket läuft über den HTTP-Server (http.conf), bind wird hier nicht genutzt
+[transport-ws]
+type = transport
+protocol = ws
+bind = 0.0.0.0:8089
+
+; UDP – für einen späteren SIP-Trunk. Der Port ist in Prod nicht veröffentlicht.
+[transport-udp]
+type = transport
+protocol = udp
+bind = 0.0.0.0:5060
+external_media_address = ${ASTERISK_PUBLIC_IP}
+external_signaling_address = ${ASTERISK_PUBLIC_IP}
+local_net = 172.16.0.0/12
+local_net = 192.168.0.0/16
+local_net = 10.0.0.0/8
+
+; ── SIP-Trunk ─────────────────────────────────────────────────────────────────
+; Noch keiner eingerichtet (Issue #3). Der Dialplan sperrt ausgehende Anrufe.

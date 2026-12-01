@@ -1,11 +1,14 @@
 # ============================================================
-# KITmunicator – PROD (Hetzner)
+# KITmunicator – PROD (Hetzner, file-01)
 #
-# Traefik läuft als externer Proxy und wird über Labels gesteuert.
-# Voraussetzung: Traefik-Netzwerk "traefik_net" existiert,
-# Traefik selbst läuft in diesem Netzwerk.
+# Nutzt, was auf file-01 schon läuft:
+#   - Traefik (Netz "traefik_net" muss existieren, Resolver "le")
+#   - coturn (Host-Netz, Port 3478) – deshalb hier kein eigener
 #
-# Starten: make prod-up
+# Images auf dem Dev-Rechner bauen und übertragen:
+#   make prod-build && make prod-ship HOST=file-01
+# Auf dem Server (Compose-Datei, infra/asterisk/ und .env):
+#   make prod-up
 # ============================================================
 
 networks:
@@ -25,6 +28,18 @@ volumes:
   asterisk_voicemail:
   kitmunicator_greetings:
 
+# Gemeinsam für Backend und Migration
+x-backend: &backend
+  image: kitmunicator-backend:${TAG:-latest}
+  build:
+    context: ./backend
+    target: prod
+  env_file: ${ENV_FILE:-.env}
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-kitmunicator}:${POSTGRES_PASSWORD:?}@kitmunicator_postgres:5432/kitmunicator
+  DEBUG: "false"
+
 services:
 
   # ── PostgreSQL ─────────────────────────────────────────────
@@ -32,41 +47,61 @@ services:
     image: postgres:16-alpine
     container_name: kitmunicator_postgres
     restart: unless-stopped
+    mem_limit: 512m
     environment:
       POSTGRES_DB: kitmunicator
-      POSTGRES_USER: kitmunicator
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER:-kitmunicator}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
       - kitmunicator_net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kitmunicator -d kitmunicator"]
+      # -h: erst "bereit", wenn TCP offen ist (nicht schon beim Initialisieren)
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-kitmunicator} -d kitmunicator"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
 
+  # ── DB-Migrationen + Asterisk-Rolle (läuft bei jedem Start einmal) ──
+  kitmunicator_migrate:
+    <<: *backend
+    container_name: kitmunicator_migrate
+    restart: "no"
+    command: ["sh", "-c", "alembic upgrade head && python -m scripts.asterisk_db_role"]
+    environment:
+      <<: *backend-env
+      ASTERISK_DB_USER: ${ASTERISK_DB_USER:?}
+      ASTERISK_DB_PASSWORD: ${ASTERISK_DB_PASSWORD:?}
+      # Landet in Migration 0006 fest in der View ps_endpoints
+      SIP_FROM_DOMAIN: ${SIP_FROM_DOMAIN:?}
+    depends_on:
+      kitmunicator_postgres:
+        condition: service_healthy
+    networks:
+      - kitmunicator_net
+
   # ── Backend ────────────────────────────────────────────────
   kitmunicator_backend:
-    image: ${REGISTRY:-ghcr.io/kit-it-koblenz}/kitmunicator-backend:${TAG:-latest}
+    <<: *backend
     container_name: kitmunicator_backend
     restart: unless-stopped
-    env_file: .env
+    mem_limit: 384m
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-kitmunicator}:${POSTGRES_PASSWORD}@kitmunicator_postgres:5432/kitmunicator
-      DEBUG: "false"
+      <<: *backend-env
       FIREBASE_SERVICE_ACCOUNT_FILE: /app/firebase-adminsdk.json
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-kitmunicator}
     volumes:
-      - ./mobile/kitmunicator-firebase-adminsdk-fbsvc-72c93a0022.json:/app/firebase-adminsdk.json:ro
+      # Ohne Push: leere Datei anlegen oder /dev/null setzen
+      - ${FIREBASE_SA_PATH:-/dev/null}:/app/firebase-adminsdk.json:ro
       # Voicemail-Nachrichten aus Asterisk (nur lesen)
       - asterisk_voicemail:/var/spool/asterisk/voicemail:ro
       # Eigene Voicemail-Ansagen (Backend schreibt)
       - kitmunicator_greetings:/var/lib/kitmunicator/greetings
     depends_on:
-      kitmunicator_postgres:
-        condition: service_healthy
+      kitmunicator_migrate:
+        condition: service_completed_successfully
       kitmunicator_asterisk:
         condition: service_healthy
     networks:
@@ -74,13 +109,35 @@ services:
       - traefik_net
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.kitmunicator-api.rule=Host(`api.kitmunicator.${DOMAIN}`)"
+      - "traefik.docker.network=traefik_net"
+      - "traefik.http.routers.kitmunicator-api.rule=Host(`api.kitmunicator.${DOMAIN:?}`)"
       - "traefik.http.routers.kitmunicator-api.entrypoints=websecure"
-      - "traefik.http.routers.kitmunicator-api.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.kitmunicator-api.tls.certresolver=${CERT_RESOLVER:-le}"
+      - "traefik.http.routers.kitmunicator-api.service=kitmunicator-api"
       - "traefik.http.services.kitmunicator-api.loadbalancer.server.port=8000"
-      # WebSocket-Support für /ws/presence
-      - "traefik.http.middlewares.kitmunicator-ws.headers.customrequestheaders.Connection=keep-alive, Upgrade"
-      - "traefik.http.routers.kitmunicator-api.middlewares=kitmunicator-ws"
+      # Nur für Asterisk (internes Netz) – von außen 403, zusätzlich zum Secret
+      - "traefik.http.routers.kitmunicator-api-internal.rule=Host(`api.kitmunicator.${DOMAIN:?}`) && (PathPrefix(`/telephony/internal`) || PathPrefix(`/telephony/webhook`))"
+      - "traefik.http.routers.kitmunicator-api-internal.priority=1000"
+      - "traefik.http.routers.kitmunicator-api-internal.entrypoints=websecure"
+      - "traefik.http.routers.kitmunicator-api-internal.tls.certresolver=${CERT_RESOLVER:-le}"
+      - "traefik.http.routers.kitmunicator-api-internal.service=kitmunicator-api"
+      - "traefik.http.routers.kitmunicator-api-internal.middlewares=kitmunicator-deny"
+      - "traefik.http.middlewares.kitmunicator-deny.ipallowlist.sourcerange=127.0.0.1/32"
+      # Die Web-App ruft das Backend relativ unter /api auf (in Dev: Vite-Proxy)
+      - "traefik.http.routers.kitmunicator-ui-api.rule=Host(`kitmunicator.${DOMAIN:?}`) && PathPrefix(`/api/`)"
+      - "traefik.http.routers.kitmunicator-ui-api.priority=500"
+      - "traefik.http.routers.kitmunicator-ui-api.entrypoints=websecure"
+      - "traefik.http.routers.kitmunicator-ui-api.tls.certresolver=${CERT_RESOLVER:-le}"
+      - "traefik.http.routers.kitmunicator-ui-api.service=kitmunicator-api"
+      - "traefik.http.routers.kitmunicator-ui-api.middlewares=kitmunicator-strip-api"
+      - "traefik.http.middlewares.kitmunicator-strip-api.stripprefix.prefixes=/api"
+      # Auch auf diesem Weg bleiben die internen Pfade gesperrt
+      - "traefik.http.routers.kitmunicator-ui-api-internal.rule=Host(`kitmunicator.${DOMAIN:?}`) && (PathPrefix(`/api/telephony/internal`) || PathPrefix(`/api/telephony/webhook`))"
+      - "traefik.http.routers.kitmunicator-ui-api-internal.priority=1000"
+      - "traefik.http.routers.kitmunicator-ui-api-internal.entrypoints=websecure"
+      - "traefik.http.routers.kitmunicator-ui-api-internal.tls.certresolver=${CERT_RESOLVER:-le}"
+      - "traefik.http.routers.kitmunicator-ui-api-internal.service=kitmunicator-api"
+      - "traefik.http.routers.kitmunicator-ui-api-internal.middlewares=kitmunicator-deny"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -90,20 +147,34 @@ services:
 
   # ── Frontend ───────────────────────────────────────────────
   kitmunicator_ui:
-    image: ${REGISTRY:-ghcr.io/kit-it-koblenz}/kitmunicator-ui:${TAG:-latest}
+    image: kitmunicator-ui:${TAG:-latest}
+    build:
+      context: ./frontend
+      target: prod
+      # Werden fest ins Bundle gebaut – nur Öffentliches, keine Secrets
+      args:
+        VITE_KEYCLOAK_URL: ${VITE_KEYCLOAK_URL:-}
+        VITE_KEYCLOAK_REALM: ${VITE_KEYCLOAK_REALM:-}
+        VITE_KEYCLOAK_CLIENT_ID: ${VITE_KEYCLOAK_CLIENT_ID:-}
+        VITE_API_URL: ${VITE_API_URL:-}
+        VITE_API_WS_URL: ${VITE_API_WS_URL:-}
+        VITE_SIP_DOMAIN: ${VITE_SIP_DOMAIN:-}
+        VITE_SIP_WS_SERVER: ${VITE_SIP_WS_SERVER:-}
+        VITE_TURN_HOST: ${VITE_TURN_HOST:-}
     container_name: kitmunicator_ui
     restart: unless-stopped
+    mem_limit: 64m
     networks:
-      - kitmunicator_net
       - traefik_net
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.kitmunicator-ui.rule=Host(`kitmunicator.${DOMAIN}`)"
+      - "traefik.docker.network=traefik_net"
+      - "traefik.http.routers.kitmunicator-ui.rule=Host(`kitmunicator.${DOMAIN:?}`)"
       - "traefik.http.routers.kitmunicator-ui.entrypoints=websecure"
-      - "traefik.http.routers.kitmunicator-ui.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.kitmunicator-ui.tls.certresolver=${CERT_RESOLVER:-le}"
       - "traefik.http.services.kitmunicator-ui.loadbalancer.server.port=80"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:80"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:80"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -111,74 +182,50 @@ services:
 
   # ── Asterisk (WebRTC PBX) ──────────────────────────────────
   kitmunicator_asterisk:
-    image: andrius/asterisk:20
+    image: kitmunicator-asterisk:${TAG:-latest}
+    build:
+      context: ./infra/asterisk
     container_name: kitmunicator_asterisk
     restart: unless-stopped
+    mem_limit: 512m
     environment:
+      ASTERISK_PUBLIC_IP: ${ASTERISK_PUBLIC_IP:?}
+      ASTERISK_DB_HOST: kitmunicator_postgres
+      ASTERISK_DB_NAME: kitmunicator
+      ASTERISK_DB_USER: ${ASTERISK_DB_USER:?}
+      ASTERISK_DB_PASSWORD: ${ASTERISK_DB_PASSWORD:?}
+      ASTERISK_ARI_USER: ${ASTERISK_ARI_USER:?}
+      ASTERISK_ARI_SECRET: ${ASTERISK_ARI_SECRET:?}
       # Header X-Internal-Secret für CURL() ans Backend (sub_backend im Dialplan)
-      ASTERISK_INTERNAL_SECRET: ${ASTERISK_INTERNAL_SECRET}
+      ASTERISK_INTERNAL_SECRET: ${ASTERISK_INTERNAL_SECRET:?}
     ports:
-      - "5060:5060/udp"
-      # WSS-Port: Traefik terminiert TLS und leitet an 8089 weiter
-      - "8089:8089"
-      # RTP-Mediaports (Hetzner-Firewall muss diese freigeben!)
-      - "10000-10200:10000-10200/udp"
+      # Nur Medien. 8088 (SIP-WebSocket + ARI) läuft ausschließlich über Traefik,
+      # 5060 bleibt zu, bis es einen SIP-Trunk gibt.
+      - "10000-10199:10000-10199/udp"
     volumes:
-      - ./infra/asterisk:/etc/asterisk:ro
+      - ./infra/asterisk:/etc/asterisk-tpl:ro
       - asterisk_config:/var/lib/asterisk
       - asterisk_sounds:/var/lib/asterisk/sounds
       - asterisk_logs:/var/log/asterisk
       - asterisk_voicemail:/var/spool/asterisk/voicemail
       - kitmunicator_greetings:/var/lib/kitmunicator/greetings:ro
+    depends_on:
+      kitmunicator_migrate:
+        condition: service_completed_successfully
     networks:
       - kitmunicator_net
       - traefik_net
     labels:
       - "traefik.enable=true"
-      # WSS-Endpunkt für SIP.js im Browser
-      - "traefik.http.routers.kitmunicator-wss.rule=Host(`sip.kitmunicator.${DOMAIN}`)"
+      - "traefik.docker.network=traefik_net"
+      # Exakt /ws – auf demselben Port liegt ARI und darf nicht nach außen
+      - "traefik.http.routers.kitmunicator-wss.rule=Host(`sip.kitmunicator.${DOMAIN:?}`) && Path(`/ws`)"
       - "traefik.http.routers.kitmunicator-wss.entrypoints=websecure"
-      - "traefik.http.routers.kitmunicator-wss.tls.certresolver=letsencrypt"
-      - "traefik.http.services.kitmunicator-wss.loadbalancer.server.port=8089"
+      - "traefik.http.routers.kitmunicator-wss.tls.certresolver=${CERT_RESOLVER:-le}"
+      - "traefik.http.services.kitmunicator-wss.loadbalancer.server.port=8088"
     healthcheck:
       test: ["CMD", "asterisk", "-rx", "core show version"]
       interval: 30s
       timeout: 10s
       retries: 5
       start_period: 20s
-
-  # ── coturn (STUN/TURN) ─────────────────────────────────────
-  kitmunicator_coturn:
-    image: coturn/coturn:4.6-alpine
-    container_name: kitmunicator_coturn
-    restart: unless-stopped
-    ports:
-      - "3478:3478/udp"
-      - "3478:3478/tcp"
-      # TURN-Relay-Ports (Hetzner-Firewall freigeben!)
-      - "49160-49200:49160-49200/udp"
-    volumes:
-      - ./infra/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
-    networks:
-      - kitmunicator_net
-    healthcheck:
-      test: ["CMD", "turnutils_uclient", "-p", "3478", "127.0.0.1"]
-      interval: 60s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
-
-  # ── DB-Migrations (läuft einmalig beim Start) ──────────────
-  kitmunicator_migrate:
-    image: ${REGISTRY:-ghcr.io/kit-it-koblenz}/kitmunicator-backend:${TAG:-latest}
-    container_name: kitmunicator_migrate
-    restart: "no"
-    command: ["alembic", "upgrade", "head"]
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-kitmunicator}:${POSTGRES_PASSWORD}@kitmunicator_postgres:5432/kitmunicator
-    depends_on:
-      kitmunicator_postgres:
-        condition: service_healthy
-    networks:
-      - kitmunicator_net

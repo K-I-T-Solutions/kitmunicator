@@ -14,13 +14,6 @@ down_revision: Union[str, None] = "0001"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-# Joshuas bekanntes Klartext-Passwort (f56374624bca48ce9eecffd6),
-# vorab mit dem SIP_ENCRYPTION_KEY aus .env verschlüsselt.
-JOSHUA_ENCRYPTED = (
-    "gAAAAABqLppNQ481akMJqCi5b_RxlmLUEtHzY99FPSQ_6xd5aP4L5sUtHi3Bdge"
-    "A0ewC9izEnStFWRtaYHhGSAOGljXcgo7LSHSR6_NEaOmHDWdUdtbwJGs="
-)
-
 
 def upgrade() -> None:
     # Spalte umbenennen: password_hash → password_encrypted
@@ -31,12 +24,6 @@ def upgrade() -> None:
         existing_type=sa.String(255),
         type_=sa.String(500),
         nullable=False,
-    )
-
-    # Joshuas SHA256-Eintrag durch Fernet-Token ersetzen
-    op.execute(
-        f"UPDATE sip_accounts SET password_encrypted = '{JOSHUA_ENCRYPTED}' "
-        f"WHERE username = 'joshua'"
     )
 
 
