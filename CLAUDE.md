@@ -16,6 +16,7 @@ Internes SIP/WebRTC-Kommunikationssystem für K.I.T. Solutions.
 - **Dev:** Stack auf cisco (Homelab), `docker-compose.dev.yml`, DB in `central_postgres`, Caddy → `kitmunicator.intern.phudevelopement.xyz` (`api.…`, `sip.…`)
 - **Prod:** noch nicht deployed. Ziel ist file-01 mit vorhandenem Traefik und coturn (`docker-compose.yml`, eigene Postgres)
 - Befehle: `make help`. Nach Änderungen an `infra/asterisk/Dockerfile` oder den Skripten: `make dev-up` (neu bauen), reine Konfiguration: `make asterisk-reload`
+- Keycloak-Einrichtung für Prod (Clients, Rolle): `docs/keycloak-prod-setup.md`
 - Prod-Images: `make prod-build` (Werte aus `.env.prod`) und `make prod-ship HOST=…`, auf dem Server `make prod-up`
 
 ## Datenbank
