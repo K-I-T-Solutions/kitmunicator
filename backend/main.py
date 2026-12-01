@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import get_settings
-from database import engine, Base
+from database import engine
 from services.asterisk_ari import ari_consumer
 from telephony.router import router as telephony_router
 from presence.router import router as presence_router
@@ -17,10 +17,6 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if settings.DEBUG:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-
     ari_task = asyncio.create_task(ari_consumer())
 
     yield
