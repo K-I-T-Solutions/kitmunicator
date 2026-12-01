@@ -113,7 +113,7 @@ services:
       # WebSocket für SIP.js (WSS via Caddy terminiert)
       - "8089:8089"
       # RTP-Mediaports
-      - "10000-10199:10000-10199/udp"
+      - "10000-10059:10000-10059/udp"
     volumes:
       - ./infra/asterisk:/etc/asterisk-tpl:ro
       - asterisk_config_dev:/var/lib/asterisk

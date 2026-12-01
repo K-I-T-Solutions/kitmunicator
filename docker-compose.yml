@@ -200,7 +200,7 @@ services:
     ports:
       # Nur Medien. 8088 (SIP-WebSocket + ARI) läuft ausschließlich über Traefik,
       # 5060 bleibt zu, bis es einen SIP-Trunk gibt.
-      - "10000-10199:10000-10199/udp"
+      - "10000-10059:10000-10059/udp"
     volumes:
       - ./infra/asterisk:/etc/asterisk-tpl:ro
       - asterisk_config:/var/lib/asterisk

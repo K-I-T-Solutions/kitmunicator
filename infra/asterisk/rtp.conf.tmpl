@@ -1,7 +1,9 @@
 [general]
-; RTP-Port-Range (muss mit Docker-Port-Bindings und Firewall übereinstimmen)
+; RTP-Port-Range (muss mit Docker-Port-Bindings und Firewall übereinstimmen).
+; Docker startet je veröffentlichtem UDP-Port zwei Hilfsprozesse (IPv4/IPv6, ca. 1,3 MB
+; je Prozess): 60 Ports reichen für ca. 30 gleichzeitige Gespräche und kosten ca. 160 MB.
 rtpstart=10000
-rtpend=10199
+rtpend=10059
 
 ; ICE-Support für WebRTC
 icesupport=yes
