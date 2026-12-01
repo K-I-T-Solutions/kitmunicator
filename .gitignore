@@ -40,3 +40,4 @@ infra/asterisk/ari.conf
 .vscode/
 *.swp
 *.swo
+.keycloak-prod-secret-service.key
