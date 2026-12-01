@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
 from database import get_db, AsyncSessionLocal
-from keycloak import get_current_user, _get_jwks
+from keycloak import get_current_user, get_signing_key
 from config import get_settings
 from presence.models import UserPresence, PresenceStatus, PhoneStatus
 from telephony.models import SipAccount
@@ -110,10 +110,8 @@ async def _authenticate_ws(token: str) -> dict[str, Any] | None:
 
     settings = get_settings()
     try:
-        jwks = await _get_jwks(settings)
         header = jose_jwt.get_unverified_header(token)
-        kid = header.get("kid")
-        key = next((k for k in jwks["keys"] if k.get("kid") == kid), None)
+        key = await get_signing_key(settings, header.get("kid"))
         if key is None:
             return None
 
