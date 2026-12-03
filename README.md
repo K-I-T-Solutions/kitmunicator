@@ -215,7 +215,7 @@ Beim Start laufen die Migrationen und legen die lesende DB-Rolle für Asterisk a
 | Port | Protokoll | Dienst |
 |---|---|---|
 | 80, 443 | TCP | Traefik (Web, API, SIP über `wss://sip…/ws`) |
-| 10000–10199 | UDP | RTP (Asterisk) |
+| 10000–10059 | UDP | RTP (Asterisk) |
 | 3478, 49160–49200 | UDP | STUN/TURN (coturn) |
 
 Port 8088 trägt SIP-WebSocket **und** ARI und wird nie veröffentlicht; der Proxy leitet nur `/ws` weiter.
